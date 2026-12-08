@@ -8,13 +8,12 @@ run = "docker compose up -d --wait"
 run = "docker compose down"
 
 [tasks.setup]
-description = "First run: .env, deps, database, migrations, dev admin"
+description = "First run: .env, deps, Postgres + Logto, migrations"
 depends = ["compose-up"]
 run = [
   "test -f .env || cp .env.example .env",
   "pnpm install",
   "pnpm db:migrate",
-  "pnpm db:seed",
 ]
 
 [tasks.dev]
@@ -28,10 +27,6 @@ run = "pnpm run db:generate"
 [tasks.migrate]
 depends = ["compose-up"]
 run = "pnpm run db:migrate"
-
-[tasks.seed]
-depends = ["compose-up"]
-run = "pnpm run db:seed"
 
 [tasks.studio]
 run = "pnpm run db:studio"

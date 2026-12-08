@@ -1,7 +1,8 @@
-import { DrizzleUserRepositoryLive } from "#src/users/infrastructure/database/drizzle-user.repository.ts";
 import { UsersHandlersLive } from "#src/users/infrastructure/http/users.handlers.ts";
+import { LogtoUserDirectoryLive } from "#src/users/infrastructure/logto/logto-user.directory.ts";
 import { Layer } from "effect";
+import { FetchHttpClient } from "effect/http";
 
-export const UsersPortsLive = Layer.mergeAll(DrizzleUserRepositoryLive);
+export const UsersPortsLive = LogtoUserDirectoryLive.pipe(Layer.provide(FetchHttpClient.layer));
 
 export const UsersLive = UsersHandlersLive.pipe(Layer.provide(UsersPortsLive));

@@ -3,10 +3,10 @@ import { Schema } from "effect";
 
 export class GetUserDto extends Schema.Class<GetUserDto>("GetUserDto")({
   id: User.fields.id,
-  email: User.fields.email,
-  firstName: User.fields.firstName,
-  lastName: User.fields.lastName,
-  phoneNumber: User.fields.phoneNumber,
-  role: User.fields.role,
+  username: User.fields.username,
+  name: User.fields.name,
+  primaryEmail: User.fields.primaryEmail,
+  avatar: User.fields.avatar,
+  customData: User.fields.customData,
   createdAt: User.fields.createdAt,
 }) {}

@@ -1,4 +1,3 @@
-import { AuthApi } from "#src/auth/infrastructure/http/auth.api.ts";
 import {
   AdminAuth,
   Auth,
@@ -16,7 +15,6 @@ const securityBadges = new Map<unknown, { name: string; color: string }>([
 ]);
 
 export class Api extends HttpApi.make("api")
-  .add(AuthApi)
   .add(UsersApi)
   .add(PostsApi)
   .middleware(HttpApiMiddleware.ProblemDetails)

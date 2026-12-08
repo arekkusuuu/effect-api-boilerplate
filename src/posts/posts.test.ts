@@ -6,7 +6,8 @@ import { getPosts } from "#src/posts/application/use-cases/get-posts.use-case.ts
 import { updatePost } from "#src/posts/application/use-cases/update-post.use-case.ts";
 import { Post, PostId } from "#src/posts/domain/post.entity.ts";
 import { PostNotFoundError } from "#src/posts/domain/post.errors.ts";
-import { Email, PhoneNumber, type Role, User, UserId } from "#src/users/domain/user.entity.ts";
+import { AuthUser } from "#src/auth/domain/auth.entity.ts";
+import { type Role, UserId } from "#src/users/domain/user.entity.ts";
 import { describe, expect, it } from "@effect/vitest";
 import { DateTime, Effect, Layer, Option } from "effect";
 
@@ -44,16 +45,7 @@ const InMemoryPostRepository = Layer.effect(
   }),
 );
 
-const makeUser = (role: Role) =>
-  new User({
-    id: UserId.make(crypto.randomUUID()),
-    email: Email.make(`${crypto.randomUUID()}@example.com`),
-    firstName: "Jane",
-    lastName: "Doe",
-    phoneNumber: PhoneNumber.make("0612345678"),
-    role,
-    createdAt: DateTime.nowUnsafe(),
-  });
+const makeUser = (role: Role) => new AuthUser({ id: UserId.make(crypto.randomUUID()), role });
 
 const alice = makeUser("user");
 const bob = makeUser("user");

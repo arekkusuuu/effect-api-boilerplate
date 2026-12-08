@@ -2,13 +2,13 @@
 
 API REST en **Effect v4** (`effect@4`, `@effect/platform-node`) avec **Drizzle 1.0** (`drizzle-orm/effect-postgres`) sur Postgres, organisée en **architecture hexagonale** (ports & adapters), un dossier par module métier. Node 24 exécute le TypeScript directement (aucun build). Les commentaires et messages du code sont en français, les identifiants en anglais.
 
-Avant d'écrire du code, lis un module existant de bout en bout (`src/posts/` pour un CRUD, `src/auth/` + `src/users/` pour l'auth) et **copie ses patterns**. Ne réinvente pas une structure.
+Avant d'écrire du code, lis un module existant de bout en bout (`src/posts/` pour un CRUD, `src/auth/` pour la vérification des tokens Logto, `src/users/` pour un adapter HTTP externe) et **copie ses patterns**. Ne réinvente pas une structure.
 
 ## Commandes
 
 Gestionnaire de paquets : **pnpm** (npm est refusé par `devEngines`). Outils via **mise** (`mise.toml`).
 
-Premier lancement après un clone : `mise run setup` (crée `.env` depuis `.env.example`, installe, démarre Postgres, migre et crée l'admin de dev `admin@example.com` / `Test1234**`). Puis `mise run dev` et la doc sur http://localhost:3000/api/docs.
+Premier lancement après un clone : `mise run setup` (crée `.env` depuis `.env.example`, installe, démarre Postgres + Logto, migre). Puis configurer Logto (voir *Authentification*), `mise run dev` et la doc sur http://localhost:3000/api/docs.
 
 ```bash
 mise run setup                        # premier lancement (voir ci-dessus)
@@ -16,7 +16,6 @@ mise run dev                          # docker compose up, pnpm dev (watch, lit 
 mise run generate --name <nom>        # = pnpm db:generate : génère une migration SQL dans ./drizzle
 mise run migrate                      # = compose up + pnpm db:migrate : applique les migrations
 mise run studio                       # = pnpm db:studio : Drizzle Studio
-mise run seed                         # = pnpm db:seed : crée l'admin de dev (idempotent)
 mise run check                        # lint + format:check + typecheck + test (comme la CI)
 pnpm test                             # vitest (tests de use cases avec adapters en mémoire)
 pnpm typecheck                        # effect-tsgo tsc --noEmit
@@ -25,7 +24,7 @@ pnpm format                           # oxfmt src   (format:check pour vérifier
 ```
 
 Avant de considérer une tâche finie : `pnpm typecheck && pnpm lint && pnpm format:check && pnpm test` doivent passer.
-Configuration (`.env`, lue par `AppConfig`) : `PORT` (défaut 3000), `DATABASE_URL`, `JWT_SECRET` (32 caractères minimum).
+Configuration (`.env`, lue par `AppConfig`) : `PORT` (défaut 3000), `DATABASE_URL`, `LOGTO_ENDPOINT` (sans slash final), `API_AUDIENCE` (identifiant de la ressource API dans Logto), `LOGTO_M2M_CLIENT_ID` / `LOGTO_M2M_CLIENT_SECRET` (application Machine-to-machine pour la Management API ; `replace-me` tant que Logto n'est pas configuré, seules les routes `/users` échouent alors). `docker compose` lance aussi Logto : OIDC sur :3001, console d'admin sur :3002.
 
 ## Structure
 
@@ -38,7 +37,6 @@ src/
     config/app.config.ts        # AppConfig (port, databaseUrl et jwtSecret en Redacted)
     database/                   # Database (service), DatabaseLive, sql.errors.ts (isUniqueViolation)
     http/api.ts                 # Api : HttpApi racine, assemble les groupes + badges Scalar
-  scripts/seed.ts         # admin de dev
   <module>/               # auth, users, posts (un module = un sous-domaine métier)
     domain/                     # <nom>.entity.ts, <nom>.errors.ts (aucune dépendance technique)
     application/
@@ -49,7 +47,8 @@ src/
       http/                     # <module>.api.ts (contrat), <module>.handlers.ts (branchement)
         dtos/requests/          # <verbe>-<nom>.dto.ts (payloads)
         dtos/responses/         # get-<nom>.dto.ts (réponses)
-      security/                 # ex. hacheur Argon2, service JWT
+      security/                 # ex. vérificateur JWT (jose)
+      logto/                    # client de la Management API Logto
     <module>.layer.ts           # composition du module : <Module>PortsLive + <Module>Live
     <module>.test.ts            # tests des use cases avec adapters en mémoire
 ```
@@ -63,9 +62,9 @@ infrastructure  →  application  →  domain
 ```
 
 - `domain/` n'importe que `effect` (Schema) et le domain d'autres modules si une entité en référence une autre (ex. `authorId: UserId`).
-- `application/` (use cases + ports) importe le domain et les ports. **Jamais** Drizzle, HTTP, les DTOs, `@node-rs/argon2`, `jose`, ni rien de `infrastructure/`.
-- `infrastructure/` implémente les ports et expose l'HTTP. C'est le seul endroit qui connaît Drizzle, HTTP, Argon2, jose.
-- Un module ne dépend d'un autre qu'à travers son **domain**, ses **ports** ou son **service de module** (ex. `auth` utilise le port `UserRepository` de `users`). Pas d'import des tables ou adapters d'un autre module, sauf pour la composition (`*.layer.ts`).
+- `application/` (use cases + ports) importe le domain et les ports. **Jamais** Drizzle, HTTP, les DTOs, `jose`, ni rien de `infrastructure/`.
+- `infrastructure/` implémente les ports et expose l'HTTP. C'est le seul endroit qui connaît Drizzle, HTTP, jose, Logto.
+- Un module ne dépend d'un autre qu'à travers son **domain**, ses **ports** ou son **service de module** (ex. `posts` utilise `AuthUser` du domain d'`auth` et `UserId` de `users`). Pas d'import des tables ou adapters d'un autre module, sauf pour la composition (`*.layer.ts`).
 - Pas de cycles d'import (`import/no-cycle`).
 
 Changer d'ORM ou de BDD = ne réécrire que `infrastructure/database/` et le layer. Si tu dois toucher `domain/` ou `application/` pour ça, la frontière est mal placée.
@@ -79,7 +78,7 @@ Changer d'ORM ou de BDD = ne réécrire que `infrastructure/database/` et le lay
 - Services : `class X extends Context.Service<X, Shape>()("<module>/X") {}`.
 - Fonctions Effect : `Effect.fn("nomDuSpan")(function* (...) { ... })` pour les use cases, méthodes d'adapter et handlers (span de tracing). `Effect.gen` pour les blocs sans paramètres (construction de layers, de groupes de handlers).
 - Échouer dans un générateur : `return yield* new XError({...})` (une `TaggedError` est déjà un Effect qui échoue ; le `return` garde le narrowing TypeScript).
-- Secrets (mots de passe, hash, `DATABASE_URL`, `JWT_SECRET`) : toujours `Redacted`. Ne jamais les logger ni les renvoyer.
+- Secrets (tokens, `DATABASE_URL`, `LOGTO_M2M_CLIENT_SECRET`) : toujours `Redacted`. Ne jamais les logger ni les renvoyer.
 - Commentaires : seulement le _pourquoi_ non évident, en français, une ligne.
 
 ## Domain
@@ -136,7 +135,7 @@ export class PostRepository extends Context.Service<
 >()("posts/PostRepository") {}
 ```
 
-- Lecture par id : `Option` (`UserRepository.findById`), c'est le use case qui transforme l'absence en erreur.
+- Lecture par id : `Option` (`PostRepository.findById`), c'est le use case qui transforme l'absence en erreur.
 - Écriture sur un id inexistant (`update`) : le port échoue avec `<X>NotFoundError` (l'`UPDATE ... RETURNING` ne renvoie aucune ligne).
 - Le canal d'erreur ne contient que des **erreurs métier récupérables**. Les pannes techniques sont des défauts (voir Infrastructure).
 
@@ -144,7 +143,7 @@ export class PostRepository extends Context.Service<
 
 ```ts
 export const updatePost = Effect.fn("updatePost")(function* (
-  actor: User,
+  actor: AuthUser,
   id: PostId,
   data: UpdatePost,
 ) {
@@ -160,7 +159,7 @@ export const updatePost = Effect.fn("updatePost")(function* (
 
 **Service de module** = l'API publique d'un module pour les **autres** modules (ex. un `UserService` consommé par `posts`). Les use cases restent les points d'entrée des routes du module lui-même.
 
-- Un use case est une simple fonction : ses dépendances sont dans son `R`, c'est l'appelant qui les fournit. Un service est injectable : un contrat (`Context.Service`, dans `application/<nom>.service.ts`) dont l'implémentation est un **`static readonly layer = Layer.effect(...)`** dans la classe (convention Effect), qui capture ses dépendances **à la construction** (`yield* UserRepository` dans le layer). Ses méthodes ont donc `R = never` : le consommateur ne voit jamais le repo.
+- Un use case est une simple fonction : ses dépendances sont dans son `R`, c'est l'appelant qui les fournit. Un service est injectable : un contrat (`Context.Service`, dans `application/<nom>.service.ts`) dont l'implémentation est un **`static readonly layer = Layer.effect(...)`** dans la classe (convention Effect), qui capture ses dépendances **à la construction** (`yield* UserDirectory` dans le layer). Ses méthodes ont donc `R = never` : le consommateur ne voit jamais le repo.
 
   ```ts
   export class UserService extends Context.Service<UserService, {
@@ -169,14 +168,14 @@ export const updatePost = Effect.fn("updatePost")(function* (
     static readonly layer = Layer.effect(
       UserService,
       Effect.gen(function* () {
-        const users = yield* UserRepository;
+        const users = yield* UserDirectory;
         return UserService.of({ getById: ... });
       }),
     );
   }
   ```
 
-- Le `static layer` n'est permis que si l'implémentation n'utilise que des ports ou d'autres services (`application/`). Un adapter (Drizzle, jose, Argon2) reste un `Layer.effect` séparé dans `infrastructure/`, sinon le port importerait l'infra.
+- Le `static layer` n'est permis que si l'implémentation n'utilise que des ports ou d'autres services (`application/`). Un adapter (Drizzle, jose, Logto) reste un `Layer.effect` séparé dans `infrastructure/`, sinon le port importerait l'infra.
 - Le service ne duplique pas la logique : il appelle les use cases du module. Il n'expose que les méthodes dont un autre module a réellement besoin.
 - Pas de service préventif : à créer le jour où un autre module en a besoin. D'ici là, un use case peut réclamer directement le port d'un autre module.
 
@@ -186,7 +185,7 @@ export const updatePost = Effect.fn("updatePost")(function* (
 
 - Table : `infrastructure/database/<nom>.table.ts`, `drizzle-orm/pg-core`, colonnes `snake_case` en base (`timestamp("created_at", ...)`). Exporter aussi `type XRow = typeof xTable.$inferSelect`. drizzle-kit lit directement le glob `./src/**/database/*.table.ts` : rien à réexporter.
 - Dates en `timestamp(..., { withTimezone: true })`. `createdAt` : `.notNull().defaultNow()`. `updatedAt` : `.notNull().defaultNow().$onUpdate(() => new Date())` (mis à jour par Drizzle à chaque `update`, pas par Postgres).
-- Contraintes d'unicité nommées et exportées en constante : `.unique(USERS_EMAIL_UNIQUE_CONSTRAINT)`.
+- Contraintes d'unicité nommées et exportées en constante : `.unique(POSTS_SLUG_UNIQUE_CONSTRAINT)`.
 - Adapter : `drizzle-<nom>.repository.ts` exporte `Drizzle<Nom>RepositoryLive = Layer.effect(Port, Effect.gen(...))`. Il récupère `Database` une fois, définit chaque méthode avec `Effect.fn("<Port>.<methode>")`, et retourne `Port.of({ ... })` (jamais `new Port(...)`).
 - Une fonction `toX(row): X` convertit ligne → entité avec `new X({...})` et les `XId.make(...)`. Jamais d'objet littéral à la place d'une `Schema.Class`.
 - **Erreurs** : les pannes SQL inattendues deviennent des défauts avec `Effect.orDie` (→ 500). Une erreur SQL qui a un sens métier est traduite en erreur du domain :
@@ -194,8 +193,8 @@ export const updatePost = Effect.fn("updatePost")(function* (
   ```ts
   .pipe(
     Effect.catchTag("EffectDrizzleQueryError", (error) =>
-      isUniqueViolation(error, USERS_EMAIL_UNIQUE_CONSTRAINT)
-        ? Effect.fail(new EmailTakenError({ message: "Email is already taken" }))
+      isUniqueViolation(error, POSTS_SLUG_UNIQUE_CONSTRAINT)
+        ? Effect.fail(new PostSlugTakenError({ message: "Slug is already taken" }))
         : Effect.die(error),
     ),
   )
@@ -255,7 +254,7 @@ export class PostsApi extends HttpApiGroup.make("posts")
 - Chaque endpoint a un `OpenApi.Summary`. L'id de ressource va dans l'URL (`params`), jamais dans le body.
 - **Middleware par endpoint** (`.middleware(Auth | AdminAuth | OptionalAuth)` sur l'endpoint). Un `.middleware()` sur le groupe ne s'applique qu'aux endpoints ajoutés **avant** lui.
 - `error: [...]` liste les erreurs renvoyées par le use case. Les erreurs des middlewares (`UnauthorizedError`, `ForbiddenError` d'`AdminAuth`) sont déclarées par le middleware et ajoutées automatiquement : ne pas les répéter. Une erreur non déclarée = erreur de compilation dans `handleAll`.
-- Le groupe est ajouté à la racine dans `_shared/http/api.ts` (`.add(AuthApi).add(UsersApi).add(PostsApi)`).
+- Le groupe est ajouté à la racine dans `_shared/http/api.ts` (`.add(UsersApi).add(PostsApi)`).
 
 ### HTTP : handlers (`<module>.handlers.ts`)
 
@@ -289,15 +288,20 @@ export const PostsHandlersLive = HttpApiBuilder.group(Api, "posts", (handlers) =
 
 ### Authentification
 
-- JWT Bearer HS256 (`jose`), access token de 15 min. `POST /auth/register`, `POST /auth/login` et `POST /auth/refresh` renvoient `{ user, token: { accessToken, tokenType, expiresIn } }` et posent le refresh token dans un cookie `refresh_token` (httpOnly, Secure, SameSite=Strict, `Path=/api/v1/auth`, 30 jours ; `refresh-token.cookie.ts`).
-- Refresh token : 32 octets aléatoires, seul son SHA-256 est stocké (`refresh_tokens`, port `RefreshTokenRepository`). Chaque `refresh` le révoque et en émet un nouveau dans la même famille (rotation) ; réutiliser un token déjà révoqué révoque toute la famille (vol présumé). `POST /auth/logout` révoque la famille et efface le cookie ; changer de mot de passe révoque toutes les sessions de l'utilisateur et en ouvre une nouvelle. Les tokens expirés sont purgés à chaque login.
+- L'API est un *resource server* : inscription, login, mots de passe et refresh tokens sont gérés par **Logto** (self-host), pas par l'API. Elle ne fait que vérifier le JWT Bearer.
+- `JoseTokenVerifierLive` (port `TokenVerifier`) vérifie la signature via le JWKS de Logto (mis en cache par jose, rechargé sur un `kid` inconnu), `iss` (`$LOGTO_ENDPOINT/oidc`) et `aud` (`API_AUDIENCE`). Token invalide → 401 ; Logto injoignable → défaut (500).
+- Le token donne un `AuthUser` : `id` = le `sub` (`UserId`, chaîne opaque, **pas un UUID**) et `role` = `"admin"` si le `scope` contient la permission `admin`, sinon `"user"`. Aucune table `users` locale : `posts.author_id` est un `text` sans clé étrangère.
 - Middlewares (`auth/infrastructure/http/authentication.middleware.ts`) :
   - `Auth` : utilisateur connecté, fournit `CurrentUser` (401 sinon).
   - `AdminAuth` : connecté **et** `role === "admin"`, fournit `CurrentUser` (401 / 403). Vérifie le token lui-même : à utiliser seul, pas en plus d'`Auth`.
-  - `OptionalAuth` : fournit `MaybeCurrentUser` (`Option<User>`) ; sans token → anonyme, token invalide → 401.
-- Les middlewares capturent `UserRepository | TokenService` à la construction et appellent `authenticateToken` (vérifie le JWT puis recharge l'utilisateur).
-- Mots de passe : Argon2id via le port `PasswordHasher`. `verify` prend un `Option` de hash et vérifie contre un hash factice si l'utilisateur est inconnu (pas de fuite par timing).
-- Un access token reste valide jusqu'à son expiration même après un logout (pas de liste de révocation) : d'où sa durée courte.
+  - `OptionalAuth` : fournit `MaybeCurrentUser` (`Option<AuthUser>`) ; sans token → anonyme, token invalide → 401.
+- Profil : le port `UserDirectory` (module `users`) est implémenté par `LogtoUserDirectoryLive`, qui appelle la Management API avec un token M2M mis en cache 50 min. Les `customData` sont typées par `UserCustomData` (`users/domain/user.entity.ts`) : pour ajouter un champ, ne toucher que ce schéma. `/users/me` n'a pas d'`:id` : chacun ne voit et ne modifie que son profil.
+- Configurer Logto en dev (console http://localhost:3002, compte admin créé à la première visite) :
+  1. *API resources* → créer une ressource d'identifiant `http://localhost:3000/api` (= `API_AUDIENCE`) avec une permission `admin`.
+  2. *Roles* → créer un rôle utilisateur `admin` portant cette permission, l'assigner aux comptes admin.
+  3. *Applications* → créer une application *Machine-to-machine* avec le rôle « Logto Management API access », copier son id et son secret dans `LOGTO_M2M_CLIENT_ID` / `LOGTO_M2M_CLIENT_SECRET`.
+  4. Le front (SPA, mobile…) demande un token pour la ressource `API_AUDIENCE` avec le scope `admin` si besoin ; Logto ne l'inclut que si l'utilisateur a la permission.
+- Tester sans front : une application M2M avec un rôle machine portant `admin` obtient un token par `POST $LOGTO_ENDPOINT/oidc/token` (`grant_type=client_credentials`, `resource=$API_AUDIENCE`, `scope=admin`, Basic auth id/secret). Son `sub` est l'id de l'application : les routes `posts` marchent, `/users/me` renvoie 404.
 
 ### Layers (composition)
 
@@ -307,10 +311,10 @@ export const PostsPortsLive = Layer.mergeAll(DrizzlePostRepositoryLive);
 export const PostsLive = PostsHandlersLive.pipe(Layer.provide(PostsPortsLive));
 ```
 
-- `<Module>PortsLive` regroupe les adapters du module ; c'est lui qu'un autre module réutilise (`auth.layer.ts` utilise `UsersPortsLive`).
+- `<Module>PortsLive` regroupe les adapters du module ; c'est lui qu'un autre module réutilise (ex. `UsersPortsLive` = `LogtoUserDirectoryLive` + `FetchHttpClient.layer`).
 - Un service de module est exporté **avec ses dépendances déjà fournies** dans `<module>.layer.ts` (`UserServiceLive = UserService.layer.pipe(Layer.provide(UsersPortsLive))`), jamais dans la classe du service (elle est dans `application/` et ne doit pas connaître les adapters), fourni là où il est consommé (`PostsPortsLive = Layer.mergeAll(..., UserServiceLive)`) et ajouté à l'`Effect.context<...>()` du handler. Toujours réutiliser la **même constante** : Effect mémoïse les layers par référence.
-- `auth.layer.ts` exporte `AuthLive` (routes) et `AuthMiddlewareLive` (`Auth`, `AdminAuth`, `OptionalAuth`, partagés par tous les modules).
-- `app.layer.ts` : `HttpApiBuilder.layer(Api)` ← `Layer.provide([AuthLive, UsersLive, PostsLive])` ← `Layer.provide([AuthMiddlewareLive, layerProblemDetails])`, + `HttpApiScalar` sur `/api/docs`, puis serveur HTTP, `DatabaseLive`, `AppConfig.layer`.
+- `auth.layer.ts` n'a pas de routes : il exporte seulement `AuthMiddlewareLive` (`Auth`, `AdminAuth`, `OptionalAuth`, partagés par tous les modules).
+- `app.layer.ts` : `HttpApiBuilder.layer(Api)` ← `Layer.provide([UsersLive, PostsLive])` ← `Layer.provide([AuthMiddlewareLive, layerProblemDetails])`, + `HttpApiScalar` sur `/api/docs`, puis serveur HTTP, `DatabaseLive`, `AppConfig.layer`.
 - `A.pipe(Layer.provide(B))` fournit B **à** A. Un `R` non vide dans `AppLayer` = un layer oublié ; le typecheck le signale (dans `main.ts`).
 
 ### Documentation (Scalar)
@@ -323,7 +327,7 @@ export const PostsLive = PostsHandlersLive.pipe(Layer.provide(PostsPortsLive));
 1. **Domain** : `domain/<nom>.entity.ts` (`XId` brandé, `X` en `Schema.Class`, `CreateX = Omit<X, ...>`), `domain/<nom>.errors.ts` (erreurs taguées, `message`, `httpApiStatus`).
 2. **Port** : `application/ports/<nom>.repository.ts` (`Context.Service`, clé `"<module>/XRepository"`).
 3. **Use cases** : un fichier par action, `Effect.fn`, acteur en paramètre si la règle en dépend.
-4. **Test** (`<module>.test.ts`) : adapter en mémoire (`Layer.effect(Port, Effect.sync(() => { const store = new Map(); return Port.of({...}) }))`) et `it.effect` de `@effect/vitest` (voir `auth.test.ts`). Tester les chemins nominaux **et** chaque erreur métier (`Effect.flip` puis `expect(error._tag)`).
+4. **Test** (`<module>.test.ts`) : adapter en mémoire (`Layer.effect(Port, Effect.sync(() => { const store = new Map(); return Port.of({...}) }))`) et `it.effect` de `@effect/vitest` (voir `posts.test.ts`). Tester les chemins nominaux **et** chaque erreur métier (`Effect.flip` puis `expect(error._tag)`).
 5. **Table + adapter** : `infrastructure/database/<nom>.table.ts`, `drizzle-<nom>.repository.ts`, puis `mise run generate --name add_<nom>` et `mise run migrate`. Relire le SQL généré avant de l'appliquer (colonne `NOT NULL` sans défaut sur une table non vide = migration qui échoue).
 6. **HTTP** : DTOs (`dtos/requests`, `dtos/responses`), `<module>.api.ts` (Summary, erreurs, middleware), `<module>.handlers.ts` ; ajouter le groupe dans `_shared/http/api.ts`.
 7. **Layer** : `<module>.layer.ts`, puis ajout dans `Layer.provide([...])` de `app.layer.ts`.
@@ -332,7 +336,7 @@ export const PostsLive = PostsHandlersLive.pipe(Layer.provide(PostsPortsLive));
 ## À ne pas faire
 
 - Logique métier dans un handler HTTP ou dans un adapter Drizzle.
-- Importer Drizzle, `node:*`, `@node-rs/argon2`, `jose`, HTTP ou un DTO depuis `domain/` ou `application/`.
+- Importer Drizzle, `node:*`, `jose`, HTTP ou un DTO depuis `domain/` ou `application/`.
 - Lire un champ d'identité (owner, auteur, rôle) dans le corps de la requête ; il vient de `CurrentUser`.
 - Redéfinir dans un DTO une validation qui existe dans l'entité.
 - Renvoyer une erreur SQL brute au client ; utiliser `Effect.orDie` ou la traduire en erreur du domain.
@@ -354,4 +358,4 @@ export const PostsLive = PostsHandlersLive.pipe(Layer.provide(PostsPortsLive));
 
 ## Production
 
-`Dockerfile` à la racine (Node 24, migrations puis démarrage, healthcheck sur `/api/docs`). Avant la mise en prod : passer `includeDetails` à `false` dans `layerProblemDetails` (`app.layer.ts`), protéger ou retirer `/api/docs`, placer l'API derrière un reverse proxy HTTPS (le Bearer circule en clair sans TLS) et définir un `JWT_SECRET` fort et propre à l'environnement.
+`Dockerfile` à la racine (Node 24, migrations puis démarrage, healthcheck sur `/api/docs`). Avant la mise en prod : passer `includeDetails` à `false` dans `layerProblemDetails` (`app.layer.ts`), protéger ou retirer `/api/docs`, placer l'API derrière un reverse proxy HTTPS (le Bearer circule en clair sans TLS) et passer `LOGTO_ENDPOINT` en HTTPS.

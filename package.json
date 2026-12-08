@@ -19,13 +19,11 @@
     "format:check": "oxfmt --check src",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file-if-exists=.env src/migrate.ts",
-    "db:studio": "node --env-file-if-exists=.env node_modules/drizzle-kit/bin.cjs studio",
-    "db:seed": "node --env-file-if-exists=.env src/scripts/seed.ts"
+    "db:studio": "node --env-file-if-exists=.env node_modules/drizzle-kit/bin.cjs studio"
   },
   "dependencies": {
     "@effect/platform-node": "^4.2.1",
     "@effect/sql-pg": "^4.2.1",
-    "@node-rs/argon2": "^2.2.2",
     "drizzle-orm": "1.0.0-rc.5",
     "effect": "^4.2.1",
     "jose": "^6.3.0"

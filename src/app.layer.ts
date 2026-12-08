@@ -1,4 +1,4 @@
-import { AuthLive, AuthMiddlewareLive } from "#src/auth/auth.layer.ts";
+import { AuthMiddlewareLive } from "#src/auth/auth.layer.ts";
 import { AppConfig } from "#src/_shared/config/app.config.ts";
 import { DatabaseLive } from "#src/_shared/database/database.layer.ts";
 import { Api } from "#src/_shared/http/api.ts";
@@ -11,7 +11,7 @@ import { PostsLive } from "#src/posts/posts.layer.ts";
 import { UsersLive } from "#src/users/users.layer.ts";
 
 const ApiRoutes = HttpApiBuilder.layer(Api, { openapiPath: "/api/docs/openapi.json" }).pipe(
-  Layer.provide([AuthLive, UsersLive, PostsLive]),
+  Layer.provide([UsersLive, PostsLive]),
   Layer.provide([
     AuthMiddlewareLive,
     HttpApiMiddleware.layerProblemDetails({ includeDetails: true }),

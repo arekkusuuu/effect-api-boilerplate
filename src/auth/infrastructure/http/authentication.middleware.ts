@@ -1,12 +1,12 @@
+import type { AuthUser } from "#src/auth/domain/auth.entity.ts";
 import { ForbiddenError, UnauthorizedError } from "#src/auth/domain/auth.errors.ts";
-import type { User } from "#src/users/domain/user.entity.ts";
 import { Context, type Option } from "effect";
 import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api";
 
-export class CurrentUser extends Context.Service<CurrentUser, User>()("auth/CurrentUser") {}
+export class CurrentUser extends Context.Service<CurrentUser, AuthUser>()("auth/CurrentUser") {}
 
 // Utilisateur connecté s'il a envoyé un token, sinon Option.none().
-export class MaybeCurrentUser extends Context.Service<MaybeCurrentUser, Option.Option<User>>()(
+export class MaybeCurrentUser extends Context.Service<MaybeCurrentUser, Option.Option<AuthUser>>()(
   "auth/MaybeCurrentUser",
 ) {}
 
