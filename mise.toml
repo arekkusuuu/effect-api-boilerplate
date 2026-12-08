@@ -1,0 +1,40 @@
+[tools]
+node = "24.22.3"
+
+[tasks.compose-up]
+run = "docker compose up -d --wait"
+
+[tasks.compose-down]
+run = "docker compose down"
+
+[tasks.setup]
+description = "First run: .env, deps, database, migrations, dev admin"
+depends = ["compose-up"]
+run = [
+  "test -f .env || cp .env.example .env",
+  "pnpm install",
+  "pnpm db:migrate",
+  "pnpm db:seed",
+]
+
+[tasks.dev]
+depends = ["compose-up"]
+depends_post = ["compose-down"]
+run = "pnpm run dev"
+
+[tasks.generate]
+run = "pnpm run db:generate"
+
+[tasks.migrate]
+depends = ["compose-up"]
+run = "pnpm run db:migrate"
+
+[tasks.seed]
+depends = ["compose-up"]
+run = "pnpm run db:seed"
+
+[tasks.studio]
+run = "pnpm run db:studio"
+
+[tasks.check]
+run = "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test"
