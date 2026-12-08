@@ -1,4 +1,4 @@
-import { AuthLive, AuthMiddlewareLive } from "#src/auth/auth.layer.ts";
+import { AuthLive, AuthMiddlewareLive, AuthServiceLive } from "#src/auth/auth.layer.ts";
 import { AppConfig } from "#src/_shared/config/app.config.ts";
 import { DatabaseLive } from "#src/_shared/database/database.layer.ts";
 import { Api } from "#src/_shared/http/api.ts";
@@ -14,6 +14,7 @@ const ApiRoutes = HttpApiBuilder.layer(Api, { openapiPath: "/api/docs/openapi.js
   Layer.provide([AuthLive, UsersLive, PostsLive]),
   Layer.provide([
     AuthMiddlewareLive,
+    AuthServiceLive,
     HttpApiMiddleware.layerProblemDetails({ includeDetails: true }),
   ]),
 );

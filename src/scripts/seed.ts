@@ -1,14 +1,14 @@
 import { AppConfig } from "#src/_shared/config/app.config.ts";
 import { DatabaseLive } from "#src/_shared/database/database.layer.ts";
-import { createAdmin } from "#src/auth/application/use-cases/create-admin.use-case.ts";
-import { Argon2PasswordHasherLive } from "#src/auth/infrastructure/security/argon2-password.hasher.ts";
+import { createAdmin } from "#src/users/application/use-cases/create-admin.use-case.ts";
 import { Email, PhoneNumber } from "#src/users/domain/user.entity.ts";
+import { AuthServiceLive } from "#src/auth/auth.layer.ts";
 import { UsersPortsLive } from "#src/users/users.layer.ts";
 import { NodeRuntime } from "@effect/platform-node";
 import { Effect, Layer, Redacted } from "effect";
 
 const admin = {
-  email: Email.make("admin@example.com"),
+  email: Email.make("admin@arekkusu.dev"),
   firstName: "Admin",
   lastName: "Dev",
   phoneNumber: PhoneNumber.make("0612345678"),
@@ -21,7 +21,7 @@ const program = createAdmin(admin, Redacted.make("Test1234**")).pipe(
 
 program.pipe(
   Effect.provide(
-    Layer.mergeAll(UsersPortsLive, Argon2PasswordHasherLive).pipe(
+    Layer.mergeAll(UsersPortsLive, AuthServiceLive).pipe(
       Layer.provide(DatabaseLive),
       Layer.provide(AppConfig.layer),
     ),

@@ -44,6 +44,7 @@ src/
     application/
       ports/                    # interfaces (Context.Service) que l'infra doit implémenter
       use-cases/                # un fichier par cas d'usage : <verbe>-<nom>.use-case.ts
+      services/                 # (optionnel) <nom>.service.ts : ce que le module expose aux autres modules
     infrastructure/             # adapters : tout ce qui touche au monde extérieur
       database/                 # <nom>.table.ts + drizzle-<nom>.repository.ts
       http/                     # <module>.api.ts (contrat), <module>.handlers.ts (branchement)
@@ -290,13 +291,14 @@ export const PostsHandlersLive = HttpApiBuilder.group(Api, "posts", (handlers) =
 ### Authentification
 
 - JWT Bearer HS256 (`jose`), access token de 15 min. `POST /auth/register`, `POST /auth/login` et `POST /auth/refresh` renvoient `{ user, token: { accessToken, tokenType, expiresIn } }` et posent le refresh token dans un cookie `refresh_token` (httpOnly, Secure, SameSite=Strict, `Path=/api/v1/auth`, 30 jours ; `refresh-token.cookie.ts`).
-- Refresh token : 32 octets aléatoires, seul son SHA-256 est stocké (`refresh_tokens`, port `RefreshTokenRepository`). Chaque `refresh` le révoque et en émet un nouveau dans la même famille (rotation) ; réutiliser un token déjà révoqué révoque toute la famille (vol présumé). `POST /auth/logout` révoque la famille et efface le cookie ; changer de mot de passe révoque toutes les sessions de l'utilisateur et en ouvre une nouvelle. Les tokens expirés sont purgés à chaque login.
+- Refresh token : 32 octets aléatoires, seul son SHA-256 est stocké (`refresh_tokens`, port `RefreshTokenRepository`). Chaque `refresh` le révoque et en émet un nouveau dans la même famille (rotation) ; réutiliser un token déjà révoqué révoque toute la famille (vol présumé). `POST /auth/logout` révoque la famille et efface le cookie ; `PUT /users/me/password` révoque toutes les sessions de l'utilisateur et en ouvre une nouvelle. Les tokens expirés sont purgés à chaque login.
 - Middlewares (`auth/infrastructure/http/authentication.middleware.ts`) :
   - `Auth` : utilisateur connecté, fournit `CurrentUser` (401 sinon).
   - `AdminAuth` : connecté **et** `role === "admin"`, fournit `CurrentUser` (401 / 403). Vérifie le token lui-même : à utiliser seul, pas en plus d'`Auth`.
   - `OptionalAuth` : fournit `MaybeCurrentUser` (`Option<User>`) ; sans token → anonyme, token invalide → 401.
 - Les middlewares capturent `UserRepository | TokenService` à la construction et appellent `authenticateToken` (vérifie le JWT puis recharge l'utilisateur).
 - Mots de passe : Argon2id via le port `PasswordHasher`. `verify` prend un `Option` de hash et vérifie contre un hash factice si l'utilisateur est inconnu (pas de fuite par timing).
+- Le groupe `auth` ne contient que register, login, refresh et logout. Le compte (`PATCH /users/me/email`, `PUT /users/me/password`) et la gestion des admins (`/users/admins`, `AdminAuth`) sont dans `users`. Pour le hachage, la vérification du mot de passe et la réinitialisation des sessions, `users` passe par `AuthService` (`auth/application/services/auth.service.ts`), jamais par les ports d'auth. Un service applicatif n'est pas un port : son implémentation vit dans la classe (`static readonly layer`, qui réclame les ports), et `auth.layer.ts` la branche sur les adapters (`AuthServiceLive = AuthService.layer.pipe(Layer.provide(AuthPortsLive))`).
 - Un access token reste valide jusqu'à son expiration même après un logout (pas de liste de révocation) : d'où sa durée courte.
 
 ### Layers (composition)
@@ -307,10 +309,10 @@ export const PostsPortsLive = Layer.mergeAll(DrizzlePostRepositoryLive);
 export const PostsLive = PostsHandlersLive.pipe(Layer.provide(PostsPortsLive));
 ```
 
-- `<Module>PortsLive` regroupe les adapters du module ; c'est lui qu'un autre module réutilise (`auth.layer.ts` utilise `UsersPortsLive`).
+- `<Module>PortsLive` regroupe les adapters du module ; c'est lui qu'un autre module réutilise (`auth.layer.ts` utilise `UsersPortsLive`). `AuthServiceLive` est fourni dans `app.layer.ts`, à côté d'`AuthMiddlewareLive` : `users.layer.ts` n'importe pas `auth.layer.ts`, ce qui évite un cycle.
 - Un service de module est exporté **avec ses dépendances déjà fournies** dans `<module>.layer.ts` (`UserServiceLive = UserService.layer.pipe(Layer.provide(UsersPortsLive))`), jamais dans la classe du service (elle est dans `application/` et ne doit pas connaître les adapters), fourni là où il est consommé (`PostsPortsLive = Layer.mergeAll(..., UserServiceLive)`) et ajouté à l'`Effect.context<...>()` du handler. Toujours réutiliser la **même constante** : Effect mémoïse les layers par référence.
 - `auth.layer.ts` exporte `AuthLive` (routes) et `AuthMiddlewareLive` (`Auth`, `AdminAuth`, `OptionalAuth`, partagés par tous les modules).
-- `app.layer.ts` : `HttpApiBuilder.layer(Api)` ← `Layer.provide([AuthLive, UsersLive, PostsLive])` ← `Layer.provide([AuthMiddlewareLive, layerProblemDetails])`, + `HttpApiScalar` sur `/api/docs`, puis serveur HTTP, `DatabaseLive`, `AppConfig.layer`.
+- `app.layer.ts` : `HttpApiBuilder.layer(Api)` ← `Layer.provide([AuthLive, UsersLive, PostsLive])` ← `Layer.provide([AuthMiddlewareLive, AuthServiceLive, layerProblemDetails])`, + `HttpApiScalar` sur `/api/docs`, puis serveur HTTP, `DatabaseLive`, `AppConfig.layer`.
 - `A.pipe(Layer.provide(B))` fournit B **à** A. Un `R` non vide dans `AppLayer` = un layer oublié ; le typecheck le signale (dans `main.ts`).
 
 ### Documentation (Scalar)
