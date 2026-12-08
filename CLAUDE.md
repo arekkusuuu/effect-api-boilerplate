@@ -161,7 +161,7 @@ export const updatePost = Effect.fn("updatePost")(function* (
 
 **Service de module** = l'API publique d'un module pour les **autres** modules (ex. un `UserService` consommé par `posts`). Les use cases restent les points d'entrée des routes du module lui-même.
 
-- Un use case est une simple fonction : ses dépendances sont dans son `R`, c'est l'appelant qui les fournit. Un service est injectable : un contrat (`Context.Service`, dans `application/<nom>.service.ts`) dont l'implémentation est un **`static readonly layer = Layer.effect(...)`** dans la classe (convention Effect), qui capture ses dépendances **à la construction** (`yield* UserRepository` dans le layer). Ses méthodes ont donc `R = never` : le consommateur ne voit jamais le repo.
+- Un use case est une simple fonction : ses dépendances sont dans son `R`, c'est l'appelant qui les fournit. Un service est injectable : un contrat (`Context.Service`, dans `application/services/<nom>.service.ts`) dont l'implémentation est un **`static readonly layer = Layer.effect(...)`** dans la classe (convention Effect), qui capture ses dépendances **à la construction** (`yield* UserRepository` dans le layer). Ses méthodes ont donc `R = never` : le consommateur ne voit jamais le repo.
 
   ```ts
   export class UserService extends Context.Service<UserService, {
@@ -298,7 +298,7 @@ export const PostsHandlersLive = HttpApiBuilder.group(Api, "posts", (handlers) =
   - `OptionalAuth` : fournit `MaybeCurrentUser` (`Option<User>`) ; sans token → anonyme, token invalide → 401.
 - Les middlewares capturent `UserRepository | TokenService` à la construction et appellent `authenticateToken` (vérifie le JWT puis recharge l'utilisateur).
 - Mots de passe : Argon2id via le port `PasswordHasher`. `verify` prend un `Option` de hash et vérifie contre un hash factice si l'utilisateur est inconnu (pas de fuite par timing).
-- Le groupe `auth` ne contient que register, login, refresh et logout. Le compte (`PATCH /users/me/email`, `PUT /users/me/password`) et la gestion des admins (`/users/admins`, `AdminAuth`) sont dans `users`. Pour le hachage, la vérification du mot de passe et la réinitialisation des sessions, `users` passe par `AuthService` (`auth/application/services/auth.service.ts`), jamais par les ports d'auth. Un service applicatif n'est pas un port : son implémentation vit dans la classe (`static readonly layer`, qui réclame les ports), et `auth.layer.ts` la branche sur les adapters (`AuthServiceLive = AuthService.layer.pipe(Layer.provide(AuthPortsLive))`).
+- Le groupe `auth` ne contient que register, login, refresh et logout. Le compte (`PATCH /users/me/email`, `PUT /users/me/password`) et la gestion des admins (`/users/admins`, `AdminAuth`) sont dans `users`, qui passe par `AuthService` (`auth/application/services/auth.service.ts` : `hashPassword`, `verifyPassword`, `resetSessions`) et jamais par les ports d'auth.
 - Un access token reste valide jusqu'à son expiration même après un logout (pas de liste de révocation) : d'où sa durée courte.
 
 ### Layers (composition)
@@ -309,9 +309,9 @@ export const PostsPortsLive = Layer.mergeAll(DrizzlePostRepositoryLive);
 export const PostsLive = PostsHandlersLive.pipe(Layer.provide(PostsPortsLive));
 ```
 
-- `<Module>PortsLive` regroupe les adapters du module ; c'est lui qu'un autre module réutilise (`auth.layer.ts` utilise `UsersPortsLive`). `AuthServiceLive` est fourni dans `app.layer.ts`, à côté d'`AuthMiddlewareLive` : `users.layer.ts` n'importe pas `auth.layer.ts`, ce qui évite un cycle.
+- `<Module>PortsLive` regroupe les adapters du module ; c'est lui qu'un autre module réutilise (`auth.layer.ts` utilise `UsersPortsLive`).
 - Un service de module est exporté **avec ses dépendances déjà fournies** dans `<module>.layer.ts` (`UserServiceLive = UserService.layer.pipe(Layer.provide(UsersPortsLive))`), jamais dans la classe du service (elle est dans `application/` et ne doit pas connaître les adapters), fourni là où il est consommé (`PostsPortsLive = Layer.mergeAll(..., UserServiceLive)`) et ajouté à l'`Effect.context<...>()` du handler. Toujours réutiliser la **même constante** : Effect mémoïse les layers par référence.
-- `auth.layer.ts` exporte `AuthLive` (routes) et `AuthMiddlewareLive` (`Auth`, `AdminAuth`, `OptionalAuth`, partagés par tous les modules).
+- `auth.layer.ts` exporte `AuthLive` (routes), `AuthMiddlewareLive` (`Auth`, `AdminAuth`, `OptionalAuth`, partagés par tous les modules) et `AuthServiceLive`. Exception à « fourni là où il est consommé » : `AuthServiceLive` dépend de `UsersPortsLive` et sert à `users`, donc `users.layer.ts` ne peut pas importer `auth.layer.ts` (cycle) ; il est fourni dans `app.layer.ts`, à côté d'`AuthMiddlewareLive`.
 - `app.layer.ts` : `HttpApiBuilder.layer(Api)` ← `Layer.provide([AuthLive, UsersLive, PostsLive])` ← `Layer.provide([AuthMiddlewareLive, AuthServiceLive, layerProblemDetails])`, + `HttpApiScalar` sur `/api/docs`, puis serveur HTTP, `DatabaseLive`, `AppConfig.layer`.
 - `A.pipe(Layer.provide(B))` fournit B **à** A. Un `R` non vide dans `AppLayer` = un layer oublié ; le typecheck le signale (dans `main.ts`).
 
